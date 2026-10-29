@@ -36,11 +36,12 @@ def index(
 
     console.print(f"[bold cyan]🔍 Scanning workspace:[/bold cyan] {root}")
     files = discover_files(str(root))
+    store = VectorStore(db_path)
+
     if not files:
+        store.prune_stale_files(str(root), [])
         console.print("[yellow]No source files found to index.[/yellow]")
         raise typer.Exit(0)
-
-    store = VectorStore(db_path)
 
     all_chunks = []
     with Progress(
@@ -57,7 +58,9 @@ def index(
             all_chunks.extend(chunks)
             progress.advance(task)
 
-    store.save_chunks(all_chunks)
+    scanned_file_paths = [str(f.resolve()) for f in files]
+    store.save_chunks(all_chunks, scanned_files=scanned_file_paths)
+    store.prune_stale_files(str(root), scanned_file_paths)
     console.print(
         f"[bold green]✓ Successfully indexed {len(all_chunks)} code chunks across {len(files)} files![/bold green]"
     )

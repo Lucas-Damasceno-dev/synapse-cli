@@ -57,10 +57,27 @@ def compute_chunk_id(rel_path: str, start_line: int, content: str) -> str:
 
 
 def is_binary_file(filepath: Path) -> bool:
+    if not filepath.is_file():
+        return True
     try:
-        with open(filepath, "tr", encoding="utf-8") as f:
-            f.read(1024)
-            return False
+        with open(filepath, "rb") as f:
+            chunk = f.read(1024)
+            if not chunk:
+                return False
+            if b"\x00" in chunk:
+                return True
+            try:
+                chunk.decode("utf-8")
+                return False
+            except UnicodeDecodeError:
+                for trim in range(1, 4):
+                    if len(chunk) > trim:
+                        try:
+                            chunk[:-trim].decode("utf-8")
+                            return False
+                        except UnicodeDecodeError:
+                            continue
+                return True
     except Exception:
         return True
 
@@ -79,6 +96,8 @@ def discover_files(root_dir: str) -> List[Path]:
             ext = Path(filename).suffix.lower()
             if ext in EXTENSIONS_MAP:
                 full_path = Path(dirpath) / filename
+                if not full_path.is_file():
+                    continue
                 if not is_binary_file(full_path):
                     discovered.append(full_path)
 
@@ -91,6 +110,13 @@ def chunk_file(
     max_lines: int = 40,
     overlap: int = 5,
 ) -> List[CodeChunk]:
+    if not filepath.is_file():
+        return []
+
+    # Defensive bounds clamping
+    max_lines = max(1, max_lines)
+    overlap = min(max(0, overlap), max_lines - 1)
+
     if base_dir is None:
         base_dir = filepath.parent
 
@@ -113,6 +139,11 @@ def chunk_file(
     chunks = []
     total_lines = len(lines)
     idx = 0
+    step = max(1, max_lines - overlap)
+
+    symbol_pattern = re.compile(
+        r"^\s*(?:(?:export|default|pub(?:\([^)]+\))?|async|declare|static|public|private|protected)\s+)*(?:def|class|function|fn|func|fun|interface)\s+(?:\([^)]+\)\s+)?([A-Za-z0-9_]+)"
+    )
 
     while idx < total_lines:
         end_idx = min(idx + max_lines, total_lines)
@@ -123,22 +154,18 @@ def chunk_file(
             start_line = idx + 1
             end_line = end_idx
 
-            # Attempt to extract top-level symbol (def, class, fn, func)
             symbol_name = None
             for l in chunk_lines:
-                match = re.search(
-                    r"^\s*(def|class|function|fn|func|public class|interface)\s+([A-Za-z0-9_]+)",
-                    l,
-                )
+                match = symbol_pattern.search(l)
                 if match:
-                    symbol_name = match.group(2)
+                    symbol_name = match.group(1)
                     break
 
             cid = compute_chunk_id(rel_path, start_line, chunk_content)
             chunks.append(
                 CodeChunk(
                     chunk_id=cid,
-                    file_path=str(filepath),
+                    file_path=str(filepath.resolve()),
                     rel_path=rel_path,
                     language=language,
                     start_line=start_line,
@@ -150,6 +177,6 @@ def chunk_file(
 
         if end_idx >= total_lines:
             break
-        idx += max(1, max_lines - overlap)
+        idx += step
 
     return chunks

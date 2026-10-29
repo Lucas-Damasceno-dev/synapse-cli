@@ -4,6 +4,7 @@ __pycache__/
 .synapse/
 .venv/
 venv/
+uv.lock
 dist/
 build/
 *.egg-info/
